@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulador Docker + ECR</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; font:15px/1.5 system-ui,sans-serif; background:#0d1117; color:#e6edf3; }
+  main { max-width:720px; margin:0 auto; padding:16px; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  .sub { color:#8b949e; margin:0 0 12px; font-size:13px; }
+  .bar { height:6px; background:#21262d; border-radius:3px; margin-bottom:14px; }
+  .bar div { height:100%; background:#2ea043; border-radius:3px; width:0; transition:width .3s; }
+  .card { background:#161b22; border:1px solid #30363d; border-radius:8px; padding:12px; margin-bottom:12px; }
+  .card h2 { font-size:16px; margin:0 0 4px; }
+  .nota { color:#8b949e; margin:0 0 8px; }
+  pre { margin:8px 0 0; padding:10px; background:#010409; border-radius:6px; overflow-x:auto;
+        font:13px/1.4 ui-monospace,Consolas,monospace; white-space:pre-wrap; word-break:break-all; }
+  .cmd { color:#7ee787; }
+  .out { color:#c9d1d9; }
+  button { width:100%; padding:14px; font-size:16px; border:0; border-radius:8px;
+           background:#238636; color:#fff; margin-top:8px; }
+  button.sec { background:#30363d; }
+  details { margin-top:8px; }
+  summary { color:#58a6ff; }
+  .keys { color:#f2cc60; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Simulador: Docker + ECR en CloudShell</h1>
+  <p class="sub">Todo es simulado. No se conecta a AWS. Las claves son falsas.</p>
+  <div class="bar"><div id="prog"></div></div>
+  <div class="card"><b>Claves simuladas (no sirven)</b>
+<pre class="keys">export AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE
+export AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+export AWS_DEFAULT_REGION=us-east-1</pre></div>
+  <div id="log"></div>
+  <button id="btn"></button>
+  <button id="reset" class="sec">Reiniciar</button>
+</main>
+<script>
+const CUENTA='123456789012', REGION='us-east-1', REPO='mi-app';
+const ECR=`${CUENTA}.dkr.ecr.${REGION}.amazonaws.com`;
+const archivos={
+ 'app.js':"const http = require('http');\nhttp.createServer((req, res) => res.end('Hola desde el contenedor\\n')).listen(3000);",
+ 'package.json':JSON.stringify({name:REPO,version:'1.0.0',main:'app.js',scripts:{start:'node app.js'}},null,2),
+ 'Dockerfile':'FROM node:20-alpine\nWORKDIR /app\nCOPY package.json .\nCOPY app.js .\nEXPOSE 3000\nCMD ["npm", "start"]'
+};
+const pasos=[
+ {t:'1. Verificar identidad',n:'Confirma que CloudShell usa tu cuenta.',c:'aws sts get-caller-identity',
+  o:JSON.stringify({UserId:'AIDAEXAMPLE',Account:CUENTA,Arn:`arn:aws:iam::${CUENTA}:user/estudiante`},null,2)},
+ {t:'2. Crear archivos de la app',n:'Con nano o cat > archivo. Aquí se muestran listos.',c:'nano app.js package.json Dockerfile',files:true},
+ {t:'3. Construir la imagen',n:'Lee el Dockerfile y crea la imagen.',c:`docker build -t ${REPO} .`,
+  o:`[+] Building 4.1s (8/8) FINISHED\n => naming to docker.io/library/${REPO}:latest`},
+ {t:'4. Probar en local',n:'Puerto host 8080 -> contenedor 3000.',c:`docker run -d -p 8080:3000 ${REPO}\ncurl localhost:8080`,
+  o:'a1b2c3d4e5f6\nHola desde el contenedor'},
+ {t:'5. Crear repositorio en ECR',n:'Almacén de tu imagen en AWS.',c:`aws ecr create-repository --repository-name ${REPO} --region ${REGION}`,
+  o:JSON.stringify({repository:{repositoryName:REPO,repositoryUri:`${ECR}/${REPO}`}},null,2)},
+ {t:'6. Login de Docker a ECR',n:'El token dura 12 horas.',c:`aws ecr get-login-password --region ${REGION} | docker login --username AWS --password-stdin ${ECR}`,o:'Login Succeeded'},
+ {t:'7. Etiquetar la imagen',n:'El nombre debe coincidir con el repositorio.',c:`docker tag ${REPO}:latest ${ECR}/${REPO}:latest`,o:'(sin salida = correcto)'},
+ {t:'8. Subir la imagen',n:'Envía la imagen a ECR.',c:`docker push ${ECR}/${REPO}:latest`,o:'latest: digest: sha256:abc123... size: 1573'},
+ {t:'9. Verificar en ECR',n:'Debe aparecer el tag latest.',c:`aws ecr list-images --repository-name ${REPO}`,o:JSON.stringify({imageIds:[{imageTag:'latest'}]},null,2)},
+ {t:'10. Limpiar recursos',n:'Evita cobros y desorden.',c:`aws ecr delete-repository --repository-name ${REPO} --force\ndocker stop a1b2c3d4e5f6 && docker rm a1b2c3d4e5f6`,o:'Repositorio y contenedor eliminados (simulado).'}
+];
+let i=0, fase=0; // fase 0: mostrar comando, 1: ejecutar
+const log=document.getElementById('log'), btn=document.getElementById('btn'), prog=document.getElementById('prog');
+const esc=s=>s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+function render(){
+  prog.style.width=(i/pasos.length*100)+'%';
+  if(i>=pasos.length){btn.style.display='none';return;}
+  btn.style.display='';
+  btn.textContent=fase===0?`Ver comando del paso ${i+1}`:'Ejecutar (simulado)';
+}
+btn.onclick=()=>{
+  const p=pasos[i];
+  if(fase===0){
+    const d=document.createElement('div'); d.className='card'; d.id='paso'+i;
+    d.innerHTML=`<h2>${esc(p.t)}</h2><p class="nota">${esc(p.n)}</p><pre class="cmd">$ ${esc(p.c)}</pre>`;
+    log.appendChild(d); fase=1;
+  } else {
+    const d=document.getElementById('paso'+i);
+    if(p.files){
+      d.innerHTML+=Object.entries(archivos).map(([k,v])=>`<details><summary>${esc(k)}</summary><pre class="out">${esc(v)}</pre></details>`).join('');
+    } else d.innerHTML+=`<pre class="out">${esc(p.o)}</pre>`;
+    fase=0; i++;
+  }
+  render(); btn.scrollIntoView({behavior:'smooth',block:'end'});
+};
+document.getElementById('reset').onclick=()=>{i=0;fase=0;log.innerHTML='';render();};
+render();
+</script>
+</body>
+</html>
