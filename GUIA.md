@@ -1,51 +1,52 @@
-# Guía básica: DevOps, contenedores y Docker en AWS (CloudShell)
+# Guia de estudio: EC2, Docker y Jenkins
 
-> Armada con el flujo típico del laboratorio. Contrástala con tu Notion.
+Basada en los apuntes de clase (Notion Devops7). Practica interactiva: abre la pagina publicada, o ejecuta `node simulador.js` en esta carpeta.
 
-## 1. Conceptos mínimos
-- **DevOps**: unir desarrollo y operaciones para entregar software de forma rápida y repetible (código → build → prueba → despliegue).
-- **Contenedor**: proceso aislado que lleva su app y dependencias. Se ejecuta igual en cualquier máquina.
-- **Imagen**: plantilla de solo lectura. Un contenedor es una imagen en ejecución.
-- **Dockerfile**: receta de texto para construir una imagen.
-- **Registro**: almacén de imágenes. En AWS es **ECR** (Elastic Container Registry).
-- **CloudShell**: terminal en el navegador, con AWS CLI y Docker ya instalados y con tus credenciales de sesión.
+## Orden del laboratorio
+1. **EC2**: lanzar instancia (Ubuntu 24.04, t3.micro, llave RSA, 64 GiB, SSH abierto).
+2. **Conectar**: `chmod 400 llave.pem` y `ssh -i llave.pem ubuntu@DNS`. En Windows: PuTTYgen (.pem a .ppk) y PuTTY.
+3. **Grupo de seguridad**: regla de entrada TCP al puerto necesario (8080 para Jenkins).
+4. **Instalar**: Git, Docker (repositorio oficial, `usermod -aG docker $USER`, reconectar) y Jenkins (Java 21, repositorio, `systemctl start jenkins`).
+5. **Docker**: imagenes, contenedores, redes, volumenes.
+6. **Concesionaria**: red, DB (MySQL), backend (Spring), frontend (React + Nginx).
+7. **Cierre**: detener instancia y laboratorio.
 
-## 2. Flujo del laboratorio (el orden importa)
-1. Verificar identidad: `aws sts get-caller-identity`
-2. Crear la app (`app.js`, `package.json`) y el `Dockerfile`
-3. Construir la imagen: `docker build -t mi-app .`
-4. Probar local: `docker run -d -p 8080:3000 mi-app` y `curl localhost:8080`
-5. Crear el repositorio ECR: `aws ecr create-repository --repository-name mi-app`
-6. Login de Docker contra ECR:
-   `aws ecr get-login-password --region REGION | docker login --username AWS --password-stdin CUENTA.dkr.ecr.REGION.amazonaws.com`
-7. Etiquetar: `docker tag mi-app:latest CUENTA.dkr.ecr.REGION.amazonaws.com/mi-app:latest`
-8. Subir: `docker push CUENTA.dkr.ecr.REGION.amazonaws.com/mi-app:latest`
-9. Desplegar la imagen (ECS, App Runner o EC2, según indique el lab)
-10. **Limpiar recursos** para no generar cobros.
-
-## 3. Comandos Docker que debes saber
-| Comando | Para qué |
+## Conceptos clave
+| Concepto | Idea |
 |---|---|
-| `docker build -t nombre .` | Construir imagen |
-| `docker images` | Listar imágenes |
-| `docker run -d -p 8080:3000 nombre` | Correr contenedor (puerto host:contenedor) |
-| `docker ps` / `docker ps -a` | Ver contenedores activos / todos |
-| `docker logs ID` | Ver salida |
-| `docker stop ID` / `docker rm ID` | Parar / borrar contenedor |
-| `docker rmi nombre` | Borrar imagen |
+| EC2 | Servidor virtual en la nube |
+| AMI | Plantilla de sistema para lanzar la instancia |
+| Tipo de instancia | CPU y memoria (t3.micro) |
+| .pem / .ppk | Llave privada para SSH / formato de PuTTY |
+| Grupo de seguridad | Firewall: reglas de entrada por puerto y origen |
+| Docker CLI / Engine (dockerd) | El CLI manda comandos; el Engine los ejecuta |
+| Dockerfile / Imagen / Contenedor | Receta / plantilla de solo lectura / instancia ejecutable |
+| Docker Hub | Registro publico de imagenes |
+| Compose | Define varios servicios en un YAML |
+| Volumen | Datos fuera del ciclo de vida del contenedor |
+| Red + alias | Los contenedores se encuentran por nombre |
+| Webhook | GitHub avisa a Jenkins de un evento |
 
-## 4. Credenciales y claves
-- En CloudShell **no pegas claves**: usa las de tu sesión de AWS.
-- Fuera de CloudShell: `aws configure` pide Access Key ID, Secret Access Key, región y formato.
-- Nunca subas claves a Git ni las pegues en capturas o chats.
-- La clave de ejemplo `AKIAIOSFODNN7EXAMPLE` es falsa (es la de la documentación de AWS).
+## Comandos Docker
+| Comando | Para que |
+|---|---|
+| `docker build -t nombre:version .` | Construir imagen |
+| `docker images` / `docker rmi id` | Ver / borrar imagenes |
+| `docker run -d -p host:cont --name n --network red --network-alias a imagen` | Crear contenedor |
+| `docker ps` / `docker ps -a` | Encendidos / todos |
+| `docker start|stop|rm id` | Ciclo de vida |
+| `docker inspect id` | Detalle de un contenedor |
+| `docker network create|ls|inspect|rm|prune` | Redes |
+| `docker network connect --alias a red cont` | Conectar a una red existente |
+| `docker volume create v` | Volumen |
+| `docker compose up -d` | Levantar servicios de Compose |
 
-## 5. Errores comunes
-- `permission denied` en Docker: falta permiso o el servicio no corre.
-- `no basic auth credentials`: te faltó el login a ECR (paso 6), o el token venció.
-- `denied` al hacer push: el nombre del tag no coincide con el repositorio.
-- Región distinta entre el repositorio y el login.
-- Puerto mal mapeado: la app escucha en 3000 pero publicaste otro.
+## Errores tipicos
+- Servicio corriendo pero no abre desde fuera: falta la regla del puerto en el grupo de seguridad.
+- `permission denied` de Docker: no reconectaste tras `usermod`.
+- Dos servicios en el mismo puerto del host (Jenkins y backend en 8080): mapea otro puerto del host.
+- Front sin datos: `VITE_API_URL` debe usar la IP publica, y se define antes de `docker build`.
+- Instancia y laboratorio encendidos: gastan creditos.
 
-## 6. Cómo practicar
-Ejecuta `node simulador.js` en esta carpeta. Recorre los pasos del laboratorio, crea archivos simulados en `lab-simulado/` y no toca AWS ni Docker.
+## Nota sobre los apuntes
+El comando `echo "deb ..."` de Jenkins, en la nota, tiene la comilla de cierre antes de la URL. La forma correcta lleva la URL dentro de las comillas (asi esta en el simulador). Compara antes de copiar.

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Simulador Docker + ECR</title>
+<title>Practica DevOps: EC2, Docker, Jenkins</title>
 <style>
   :root { color-scheme: dark; }
   body { margin:0; font:15px/1.5 system-ui,sans-serif; background:#0d1117; color:#e6edf3; }
@@ -19,156 +19,153 @@
         font:13px/1.4 ui-monospace,Consolas,monospace; white-space:pre-wrap; word-break:break-all; }
   .cmd { color:#7ee787; }
   .out { color:#c9d1d9; }
-  button { width:100%; padding:14px; font-size:16px; border:0; border-radius:8px;
-           background:#238636; color:#fff; margin-top:8px; }
+  button { padding:12px; font-size:15px; border:0; border-radius:8px; background:#238636; color:#fff; }
   button.sec { background:#30363d; }
+  button.warn { background:#9e6a03; }
+  button.full { width:100%; margin-top:8px; }
+  .menu button { width:100%; text-align:left; margin-bottom:8px; background:#161b22; border:1px solid #30363d; }
+  .menu small { display:block; color:#8b949e; }
+  .row { display:flex; gap:8px; margin-top:8px; }
+  .row button { flex:1; padding:10px 6px; font-size:14px; }
+  textarea { width:100%; box-sizing:border-box; min-height:84px; margin-top:8px; padding:10px; background:#010409;
+        color:#7ee787; border:1px solid #30363d; border-radius:6px; font:14px/1.4 ui-monospace,Consolas,monospace; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  .chip { padding:6px 9px; font:13px ui-monospace,Consolas,monospace; background:#21262d; color:#e6edf3;
+          border:1px solid #30363d; border-radius:6px; }
+  .chip.used { opacity:.3; }
   details { margin-top:8px; }
   summary { color:#58a6ff; cursor:pointer; }
-  .keys { color:#f2cc60; }
   .box { margin-top:10px; padding:10px; border-radius:6px; border-left:4px solid; background:#0d1117; }
   .box b { display:block; margin-bottom:2px; }
-  .why { border-color:#58a6ff; }
-  .tip { border-color:#f2cc60; }
-  .err { border-color:#f85149; }
+  .why { border-color:#58a6ff; } .tip { border-color:#f2cc60; } .err { border-color:#f85149; }
+  .ok { color:#3fb950; } .bad { color:#f85149; }
   .parts { width:100%; border-collapse:collapse; margin-top:8px; font-size:14px; }
   .parts td { padding:4px 6px; border-top:1px solid #21262d; vertical-align:top; }
-  .parts td:first-child { font:13px ui-monospace,Consolas,monospace; color:#7ee787; white-space:nowrap; }
+  .parts td:first-child { font:13px ui-monospace,Consolas,monospace; color:#7ee787; }
   .q { color:#d2a8ff; }
+  .tag { font-size:12px; color:#8b949e; }
 </style>
 </head>
 <body>
 <main>
-  <h1>Simulador: Docker + ECR en CloudShell</h1>
-  <p class="sub">Todo es simulado. No se conecta a AWS. Las claves son falsas.</p>
+  <h1>Practica DevOps: EC2, Docker y Jenkins</h1>
+  <p class="sub">Basado en tus apuntes. Todo es simulado: IP, llaves y contrasenas son falsas.</p>
   <div class="bar"><div id="prog"></div></div>
-  <div class="card"><b>Claves simuladas (no sirven)</b>
-<pre class="keys">export AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE
-export AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
-export AWS_DEFAULT_REGION=us-east-1</pre>
-  <div class="box tip"><b>Para qué sirven</b>Son tu usuario y contraseña programáticos para AWS CLI. En CloudShell no las escribes: ya vienen en tu sesión. Nunca las subas a GitHub.</div></div>
+  <div id="menu" class="menu"></div>
   <div id="log"></div>
-  <button id="btn"></button>
-  <button id="reset" class="sec">Reiniciar</button>
+  <button id="home" class="sec full" style="display:none">Volver al menu</button>
 </main>
+<script src="datos.js"></script>
 <script>
-const CUENTA='123456789012', REGION='us-east-1', REPO='mi-app';
-const ECR=`${CUENTA}.dkr.ecr.${REGION}.amazonaws.com`;
-const archivos={
- 'app.js':"const http = require('http');\nhttp.createServer((req, res) => res.end('Hola desde el contenedor\\n')).listen(3000);",
- 'package.json':JSON.stringify({name:REPO,version:'1.0.0',main:'app.js',scripts:{start:'node app.js'}},null,2),
- 'Dockerfile':'FROM node:20-alpine\nWORKDIR /app\nCOPY package.json .\nCOPY app.js .\nEXPOSE 3000\nCMD ["npm", "start"]'
-};
-const dockerfileLineas=[
- ['FROM node:20-alpine','Imagen base: Linux liviano (alpine) con Node 20 ya instalado.'],
- ['WORKDIR /app','Carpeta de trabajo dentro del contenedor.'],
- ['COPY package.json .','Copia el archivo desde tu carpeta a /app.'],
- ['COPY app.js .','Copia el código de la app.'],
- ['EXPOSE 3000','Documenta que la app escucha en el puerto 3000. No lo publica por sí solo.'],
- ['CMD ["npm", "start"]','Comando que se ejecuta al arrancar el contenedor.']
-];
-const pasos=[
- {t:'1. Verificar identidad',c:'aws sts get-caller-identity',
-  partes:[['aws','El programa AWS CLI.'],['sts','Servicio de tokens de seguridad.'],['get-caller-identity','Muestra quién eres: cuenta, usuario y ARN.']],
-  por:'Antes de crear nada, confirma que estás en la cuenta correcta. Así no despliegas en otra por error.',
-  tip:'Si ves un número de cuenta de 12 dígitos, vas bien. Anótalo: lo usas en la URL de ECR.',
-  err:'"Unable to locate credentials" o "ExpiredToken": tu sesión venció. Recarga CloudShell.',
-  q:'¿Qué comando usas para saber en qué cuenta de AWS estás?',a:'aws sts get-caller-identity',
-  o:JSON.stringify({UserId:'AIDAEXAMPLE',Account:CUENTA,Arn:`arn:aws:iam::${CUENTA}:user/estudiante`},null,2)},
- {t:'2. Crear archivos de la app',c:'nano app.js\nnano package.json\nnano Dockerfile',
-  partes:[['nano','Editor de texto de la terminal.'],['Ctrl+O, Enter','Guardar.'],['Ctrl+X','Salir.']],
-  por:'Docker necesita tres cosas: tu código, su lista de dependencias y la receta (Dockerfile) para empaquetarlo.',
-  tip:'El archivo se llama Dockerfile, con D mayúscula y sin extensión. Con otro nombre, docker build no lo encuentra.',
-  err:'Si pegas código y se rompe la indentación, escribe el contenido con cat > archivo o usa nano.',
-  q:'¿Cómo se llama el archivo que contiene la receta de la imagen?',a:'Dockerfile',files:true},
- {t:'3. Construir la imagen',c:`docker build -t ${REPO} .`,
-  partes:[['docker build','Construye una imagen a partir de un Dockerfile.'],['-t mi-app','Le pone nombre (tag) a la imagen.'],['.','Punto: usa la carpeta actual como contexto. Ahí debe estar el Dockerfile.']],
-  por:'Convierte tu código y su entorno en una imagen. Esa imagen es lo que luego se sube y se ejecuta en cualquier lado.',
-  tip:'El punto del final es parte del comando. Sin él falla.',
-  err:'"no such file or directory ... Dockerfile": estás en otra carpeta. Usa ls para revisar y cd para entrar a la correcta.',
-  q:'¿Para qué sirve el punto al final de docker build?',a:'Indica la carpeta actual como contexto de construcción.',
-  o:`[+] Building 4.1s (8/8) FINISHED\n => naming to docker.io/library/${REPO}:latest`},
- {t:'4. Probar en local',c:`docker run -d -p 8080:3000 ${REPO}\ncurl localhost:8080`,
-  partes:[['docker run','Crea y arranca un contenedor desde la imagen.'],['-d','Detached: corre en segundo plano y te devuelve la terminal.'],['-p 8080:3000','Puerto de fuera : puerto de dentro del contenedor.'],['curl localhost:8080','Hace una petición a la app para ver si responde.']],
-  por:'Probar antes de subir ahorra tiempo. Si no funciona aquí, tampoco funcionará en AWS.',
-  tip:'En -p 8080:3000, a la izquierda va el puerto del host y a la derecha el del contenedor. El de la derecha debe coincidir con el de tu app.',
-  err:'"port is already allocated": el 8080 está ocupado. Cambia el de la izquierda, por ejemplo 8081:3000.',
-  q:'En -p 8080:3000, ¿qué número es el del contenedor?',a:'3000 (el de la derecha).',
-  o:'a1b2c3d4e5f6\nHola desde el contenedor'},
- {t:'5. Crear repositorio en ECR',c:`aws ecr create-repository --repository-name ${REPO} --region ${REGION}`,
-  partes:[['aws ecr','Servicio Elastic Container Registry.'],['create-repository','Crea un repositorio vacío.'],['--repository-name','Nombre del repositorio.'],['--region','Región de AWS donde se crea.']],
-  por:'ECR es como un Docker Hub privado dentro de tu cuenta. Aquí viven tus imágenes antes de desplegarlas.',
-  tip:'Usa la misma región en todos los pasos. Es el error más común.',
-  err:'"RepositoryAlreadyExistsException": ya existe. No pasa nada, sigue con el paso 6.',
-  q:'¿Qué es ECR?',a:'El registro de imágenes de contenedores de AWS.',
-  o:JSON.stringify({repository:{repositoryName:REPO,repositoryUri:`${ECR}/${REPO}`}},null,2)},
- {t:'6. Login de Docker a ECR',c:`aws ecr get-login-password --region ${REGION} | docker login --username AWS --password-stdin ${ECR}`,
-  partes:[['aws ecr get-login-password','Pide a AWS una contraseña temporal.'],['|','Pasa esa salida como entrada del siguiente comando.'],['docker login','Inicia sesión en un registro.'],['--username AWS','Usuario fijo para ECR.'],['--password-stdin','Lee la contraseña de la entrada, no la escribes a mano.']],
-  por:'Docker no sabe quién eres en AWS. Este paso le da permiso para subir imágenes a tu registro.',
-  tip:'El token dura 12 horas. Si más tarde falla el push, repite este paso.',
-  err:'"no basic auth credentials": no hiciste el login o venció. Repítelo.',
-  q:'¿Cuánto dura el token del login a ECR?',a:'12 horas.',
-  o:'Login Succeeded'},
- {t:'7. Etiquetar la imagen',c:`docker tag ${REPO}:latest ${ECR}/${REPO}:latest`,
-  partes:[['docker tag','Crea otro nombre para la misma imagen.'],[`${REPO}:latest`,'Origen: tu imagen local.'],[`${ECR}/${REPO}:latest`,'Destino: la dirección completa en ECR.']],
-  por:'Docker decide a dónde subir según el nombre. Por eso el nombre debe incluir la dirección de tu repositorio.',
-  tip:'No copia la imagen, solo le agrega un nombre. No ocupa espacio extra.',
-  err:'Si el push da "repository does not exist" o "denied", el nombre no coincide con el repositorio o la región.',
-  q:'¿Por qué hay que etiquetar antes de subir?',a:'Porque el nombre indica a qué registro y repositorio va.',
-  o:'(sin salida = correcto)'},
- {t:'8. Subir la imagen',c:`docker push ${ECR}/${REPO}:latest`,
-  partes:[['docker push','Sube una imagen a un registro.'],[`${ECR}/${REPO}:latest`,'La dirección con la que la etiquetaste.']],
-  por:'Deja la imagen disponible en AWS para que ECS, App Runner o EC2 la puedan descargar.',
-  tip:'Las imágenes se suben por capas. Si solo cambias el código, sube solo las capas nuevas.',
-  err:'"denied: Your authorization token has expired": repite el login del paso 6.',
-  q:'¿Qué comando sube la imagen?',a:'docker push',
-  o:'latest: digest: sha256:abc123... size: 1573'},
- {t:'9. Verificar en ECR',c:`aws ecr list-images --repository-name ${REPO}`,
-  partes:[['list-images','Lista las imágenes del repositorio.'],['--repository-name','Cuál repositorio revisar.']],
-  por:'Confirma que la imagen quedó en AWS. No supongas que se subió: verifícalo.',
-  tip:'También lo puedes ver en la consola web: ECR, luego Repositories.',
-  err:'Lista vacía: el push falló o miras otra región.',
-  q:'¿Cómo compruebas que la imagen está en ECR?',a:'aws ecr list-images --repository-name mi-app',
-  o:JSON.stringify({imageIds:[{imageTag:'latest'}]},null,2)},
- {t:'10. Limpiar recursos',c:`aws ecr delete-repository --repository-name ${REPO} --force\ndocker stop a1b2c3d4e5f6 && docker rm a1b2c3d4e5f6`,
-  partes:[['delete-repository','Borra el repositorio.'],['--force','Lo borra aunque tenga imágenes dentro.'],['docker stop','Detiene el contenedor.'],['&&','Ejecuta el siguiente solo si el anterior salió bien.'],['docker rm','Elimina el contenedor detenido.']],
-  por:'Los recursos olvidados pueden generar cobros. En un laboratorio, siempre se limpia al terminar.',
-  tip:'Borra al final y no antes: si lo haces a la mitad, pierdes lo que subiste.',
-  err:'Sin --force, AWS no borra un repositorio que tenga imágenes.',
-  q:'¿Por qué se limpian los recursos?',a:'Para evitar cobros y dejar la cuenta ordenada.',
-  o:'Repositorio y contenedor eliminados (simulado).'}
-];
-let i=0, fase=0;
-const log=document.getElementById('log'), btn=document.getElementById('btn'), prog=document.getElementById('prog');
-const esc=s=>s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
-const box=(cls,titulo,txt)=>`<div class="box ${cls}"><b>${titulo}</b>${esc(txt)}</div>`;
-function render(){
-  prog.style.width=(i/pasos.length*100)+'%';
-  if(i>=pasos.length){btn.style.display='none';
-    log.insertAdjacentHTML('beforeend','<div class="card"><h2>Listo</h2><p class="nota">Completaste el flujo. Pulsa Reiniciar y trata de decir cada comando de memoria.</p></div>');return;}
-  btn.style.display='';
-  btn.textContent=fase===0?`Ver comando del paso ${i+1}`:'Ejecutar (simulado)';
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const norm = s => s.split('\n').filter(l => !l.trim().startsWith('#')).join(' ').replace(/\s+/g,' ').trim();
+const box = (cls, titulo, txt) => `<div class="box ${cls}"><b>${titulo}</b>${esc(txt)}</div>`;
+const tabla = rows => `<table class="parts">${rows.map(x=>`<tr><td>${esc(x[0])}</td><td>${esc(x[1])}</td></tr>`).join('')}</table>`;
+let mod = null, i = 0;
+
+function total(){ return mod.quiz ? mod.quiz.length : mod.pasos.length; }
+function progreso(){ $('prog').style.width = mod ? (i/total()*100)+'%' : '0'; }
+
+function menu(){
+  mod = null; $('log').innerHTML = ''; $('home').style.display = 'none'; progreso();
+  $('menu').style.display = '';
+  $('menu').innerHTML = MODULOS.map(m => `<button data-id="${m.id}">${esc(m.nombre)}<small>${esc(m.desc)}</small></button>`).join('');
+  $('menu').querySelectorAll('button').forEach(b => b.onclick = () => abrir(b.dataset.id));
 }
-btn.onclick=()=>{
-  const p=pasos[i];
-  if(fase===0){
-    const d=document.createElement('div'); d.className='card'; d.id='paso'+i;
-    d.innerHTML=`<h2>${esc(p.t)}</h2><pre class="cmd">$ ${esc(p.c)}</pre>`+
-      `<details open><summary>Qué significa cada parte</summary><table class="parts">${p.partes.map(x=>`<tr><td>${esc(x[0])}</td><td>${esc(x[1])}</td></tr>`).join('')}</table></details>`;
-    log.appendChild(d); fase=1;
-  } else {
-    const d=document.getElementById('paso'+i);
-    if(p.files){
-      d.innerHTML+=Object.entries(archivos).map(([k,v])=>`<details><summary>${esc(k)}</summary><pre class="out">${esc(v)}</pre></details>`).join('')+
-        `<details><summary>Dockerfile línea por línea</summary><table class="parts">${dockerfileLineas.map(x=>`<tr><td>${esc(x[0])}</td><td>${esc(x[1])}</td></tr>`).join('')}</table></details>`;
-    } else d.innerHTML+=`<pre class="out">${esc(p.o)}</pre>`;
-    d.innerHTML+=box('why','Por qué se hace',p.por)+box('tip','Tip',p.tip)+box('err','Si falla',p.err)+
-      `<details><summary class="q">Pregunta rápida: ${esc(p.q)}</summary><p>${esc(p.a)}</p></details>`;
-    fase=0; i++;
+function abrir(id){
+  mod = MODULOS.find(m => m.id === id); i = 0;
+  $('menu').style.display = 'none'; $('home').style.display = ''; $('log').innerHTML = '';
+  paso();
+}
+$('home').onclick = menu;
+
+function paso(){
+  progreso();
+  const log = $('log');
+  if (i >= total()){
+    log.insertAdjacentHTML('beforeend', '<div class="card"><h2>Modulo completado</h2><p class="nota">Vuelve al menu y repite sin mirar las pistas.</p></div>');
+    return;
   }
-  render(); btn.scrollIntoView({behavior:'smooth',block:'end'});
-};
-document.getElementById('reset').onclick=()=>{i=0;fase=0;log.innerHTML='';render();};
-render();
+  const card = document.createElement('div'); card.className = 'card'; log.appendChild(card);
+  mod.quiz ? quiz(card) : (mod.pasos[i].consola ? consola(card) : comando(card));
+  card.scrollIntoView({behavior:'smooth', block:'start'});
+}
+
+function siguiente(card){
+  const b = document.createElement('button'); b.className = 'full'; b.textContent = 'Siguiente';
+  b.onclick = () => { b.remove(); i++; paso(); };
+  card.appendChild(b);
+}
+
+function explicacion(card, p){
+  let h = '';
+  if (p.o) h += `<pre class="out">${esc(p.o)}</pre>`;
+  h += `<details open><summary>Que significa cada parte</summary>${tabla(p.partes)}</details>`;
+  if (p.archivos) h += Object.entries(p.archivos).map(([k,v]) => `<details><summary>${esc(k)}</summary><pre class="out">${esc(v)}</pre></details>`).join('');
+  if (p.lineas) h += `<details><summary>Dockerfile: puntos clave</summary>${tabla(p.lineas)}</details>`;
+  h += box('why','Por que se hace',p.por) + box('err','Si falla',p.err);
+  h += `<details><summary class="q">Pregunta rapida: ${esc(p.q)}</summary><p>${esc(p.a)}</p></details>`;
+  card.insertAdjacentHTML('beforeend', h);
+}
+
+function cabecera(p){
+  return `<div class="tag">Paso ${i+1} de ${total()}</div><h2>${esc(p.t)}</h2>` +
+    `<p class="nota">${esc(p.por)}</p>` + box('tip','Tip',p.tip);
+}
+
+function comando(card){
+  const p = mod.pasos[i];
+  const esperado = norm(p.c), toks = esperado.split(' ');
+  card.innerHTML = cabecera(p) +
+    `<textarea spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" placeholder="Escribe el comando aqui..."></textarea>` +
+    `<div class="chips"></div><div class="msg"></div>` +
+    `<div class="row"><button class="ck">Comprobar</button><button class="sec hi">Pista</button><button class="warn au">Autocompletar</button></div>`;
+  const ta = card.querySelector('textarea'), msg = card.querySelector('.msg'), chips = card.querySelector('.chips');
+  const orden = toks.map((t,k)=>[t,k]).sort(() => Math.random()-.5);
+  chips.innerHTML = orden.map(([t,k]) => `<button class="chip" data-k="${k}">${esc(t)}</button>`).join('');
+  chips.querySelectorAll('.chip').forEach(c => c.onclick = () => {
+    ta.value = (ta.value ? ta.value.replace(/\s*$/,' ') : '') + c.textContent + ' ';
+    c.classList.add('used');
+  });
+  const fin = auto => {
+    ta.readOnly = true; ta.value = p.c.split('\n').filter(l=>!l.trim().startsWith('#')).join('\n');
+    card.querySelector('.row').remove(); chips.remove();
+    msg.innerHTML = auto ? '<p class="bad">Autocompletado. Repitelo luego sin ayuda.</p>' : '<p class="ok">Correcto.</p>';
+    explicacion(card, p); siguiente(card);
+  };
+  card.querySelector('.ck').onclick = () => {
+    if (norm(ta.value) === esperado) fin(false);
+    else {
+      const t = norm(ta.value).split(' '); let k = 0;
+      while (k < t.length && t[k] === toks[k]) k++;
+      msg.innerHTML = `<p class="bad">No coincide todavia. Las primeras ${k} palabras van bien.</p>`;
+    }
+  };
+  card.querySelector('.hi').onclick = () => {
+    const t = norm(ta.value).split(' ').filter(Boolean); let k = 0;
+    while (k < t.length && t[k] === toks[k]) k++;
+    ta.value = toks.slice(0, Math.min(k+1, toks.length)).join(' ') + ' ';
+    msg.innerHTML = '<p class="nota">Pista: se agrego la siguiente palabra correcta.</p>';
+  };
+  card.querySelector('.au').onclick = () => fin(true);
+}
+
+function consola(card){
+  const p = mod.pasos[i];
+  card.innerHTML = cabecera(p) + `<div class="tag">Esto se hace en la consola web, no se escribe.</div><pre class="cmd">${esc(p.c)}</pre>` +
+    `<details open><summary>Que configurar</summary>${tabla(p.partes)}</details><button class="full ok2">Ya lo hice</button>`;
+  card.querySelector('.ok2').onclick = e => { e.target.remove(); explicacion(card, p); siguiente(card); };
+}
+
+function quiz(card){
+  const [nivel, q, a] = mod.quiz[i];
+  card.innerHTML = `<div class="tag">${esc(nivel)} · ${i+1} de ${total()}</div><h2>${esc(q)}</h2>` +
+    `<p class="nota">Piensa tu respuesta antes de verla.</p><button class="full ver">Ver respuesta</button>`;
+  card.querySelector('.ver').onclick = e => { e.target.remove(); card.insertAdjacentHTML('beforeend', box('why','Respuesta',a)); siguiente(card); };
+}
+
+menu();
 </script>
 </body>
 </html>

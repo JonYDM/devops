@@ -1,7 +1,9 @@
 ﻿# devops
 
-Guía básica de DevOps, Docker y AWS ECR, con simulador.
+Guia y practica interactiva de EC2, Docker y Jenkins (apuntes de clase).
 
-- GUIA.md: guía de estudio
-- simulador.js: simulador en Node (node simulador.js)
-- web/index.html: simulador para el teléfono (Cloudflare Pages)
+- GUIA.md: guia de estudio
+- web/: practica en el navegador (Cloudflare Workers): escribe el comando, con pista y autocompletar
+- simulador.js: la misma practica en terminal (node simulador.js ec2)
+
+Todos los datos (IP, llaves, contrasenas) son falsos.
